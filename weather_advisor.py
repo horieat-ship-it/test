@@ -1,126 +1,276 @@
 #!/usr/bin/env python3
 """
-Weather Clothing Advisor
-現在地の天気を取得して、今日の服装をアドバイスするツール
+Weather Clothing Advisor for 狛江市
+WeatherNews から天気を取得して今日の服装をアドバイスするツール
 """
 
 import sys
 import json
+import re
 import urllib.request
 import urllib.error
-import urllib.parse
-from typing import Optional
+from html.parser import HTMLParser
 
 
-def get_location_by_ip() -> dict:
-    """IPアドレスから現在地を取得する"""
-    url = "http://ip-api.com/json/?fields=status,city,regionName,country,lat,lon,query"
+WEATHERNEWS_URL = (
+    "https://weathernews.jp/onebox/tenki/tokyo/13219/"
+    "?fm=onebox&temp=c&lang=ja"
+)
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "ja,en;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+}
+
+
+class WeatherParser(HTMLParser):
+    """WeatherNews ページの HTML を解析して天気データを抽出する"""
+
+    def __init__(self):
+        super().__init__()
+        self.data: dict = {}
+        self._current_tag: str = ""
+        self._current_attrs: dict = {}
+        self._in_temp = False
+        self._in_weather = False
+        self._in_humidity = False
+        self._in_wind = False
+        self._raw_text: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        attr_dict = dict(attrs)
+        self._current_tag = tag
+        self._current_attrs = attr_dict
+        classes = attr_dict.get("class", "")
+
+        # WeatherNews のクラス名パターンに対応
+        if any(k in classes for k in ("temp", "temperature", "Temp")):
+            self._in_temp = True
+        if any(k in classes for k in ("pict", "weather", "icon", "Weather")):
+            self._in_weather = True
+        if any(k in classes for k in ("hum", "humidity", "Humidity")):
+            self._in_humidity = True
+        if any(k in classes for k in ("wind", "Wind")):
+            self._in_wind = True
+
+    def handle_endtag(self, tag):
+        self._in_temp = False
+        self._in_weather = False
+        self._in_humidity = False
+        self._in_wind = False
+
+    def handle_data(self, data):
+        text = data.strip()
+        if text:
+            self._raw_text.append(text)
+        if self._in_temp and text and "temp" not in self.data:
+            m = re.search(r"-?\d+(?:\.\d+)?", text)
+            if m:
+                self.data["temp"] = float(m.group())
+        if self._in_humidity and text and "humidity" not in self.data:
+            m = re.search(r"\d+", text)
+            if m:
+                self.data["humidity"] = int(m.group())
+        if self._in_wind and text and "wind_speed" not in self.data:
+            m = re.search(r"\d+(?:\.\d+)?", text)
+            if m:
+                self.data["wind_speed"] = float(m.group())
+
+
+def fetch_page(url: str) -> str:
+    req = urllib.request.Request(url, headers=HEADERS)
     try:
-        with urllib.request.urlopen(url, timeout=10) as response:
-            data = json.loads(response.read().decode())
-        if data.get("status") == "success":
-            return data
-        raise RuntimeError("位置情報の取得に失敗しました")
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"位置情報APIへの接続に失敗しました: {e}")
-
-
-def get_weather(lat: float, lon: float, api_key: str) -> dict:
-    """OpenWeatherMap APIから天気情報を取得する"""
-    params = urllib.parse.urlencode({
-        "lat": lat,
-        "lon": lon,
-        "appid": api_key,
-        "units": "metric",
-        "lang": "ja",
-    })
-    url = f"https://api.openweathermap.org/data/2.5/weather?{params}"
-    try:
-        with urllib.request.urlopen(url, timeout=10) as response:
-            return json.loads(response.read().decode())
+        with urllib.request.urlopen(req, timeout=15) as res:
+            charset = "utf-8"
+            ct = res.headers.get_content_charset()
+            if ct:
+                charset = ct
+            return res.read().decode(charset, errors="replace")
     except urllib.error.HTTPError as e:
-        if e.code == 401:
-            raise RuntimeError("APIキーが無効です。OPENWEATHER_API_KEY を確認してください。")
-        raise RuntimeError(f"天気APIエラー (HTTP {e.code}): {e.reason}")
+        raise RuntimeError(f"HTTP エラー {e.code}: {e.reason}")
     except urllib.error.URLError as e:
-        raise RuntimeError(f"天気APIへの接続に失敗しました: {e}")
+        raise RuntimeError(f"接続エラー: {e.reason}")
 
 
-def get_clothing_advice(temp: float, feels_like: float, weather_main: str,
-                        wind_speed: float, humidity: int) -> list[str]:
-    """天気情報から服装アドバイスを生成する"""
+def extract_weather(html: str) -> dict:
+    """HTML から天気データを抽出する（JSON-LD → meta → 正規表現 の順で試みる）"""
+
+    data: dict = {}
+
+    # --- 1. JSON-LD / script 内の構造化データを探す ---
+    json_blocks = re.findall(
+        r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        html, re.DOTALL | re.IGNORECASE
+    )
+    for block in json_blocks:
+        try:
+            obj = json.loads(block)
+            items = obj if isinstance(obj, list) else [obj]
+            for item in items:
+                if item.get("@type") in ("WeatherObservation", "WeatherForecast"):
+                    data.update(item)
+        except json.JSONDecodeError:
+            pass
+
+    # --- 2. JavaScript 変数から抽出 ---
+    # 例: var weather = { temp: 18, ... }
+    js_match = re.search(
+        r'(?:var\s+\w*[Ww]eather\w*|window\.\w+)\s*=\s*(\{.*?\});',
+        html, re.DOTALL
+    )
+    if js_match:
+        try:
+            obj = json.loads(js_match.group(1))
+            if "temp" in obj or "temperature" in obj:
+                data.update(obj)
+        except json.JSONDecodeError:
+            pass
+
+    # --- 3. meta タグから気温を探す ---
+    if "temp" not in data and "temperature" not in data:
+        for m in re.finditer(r'<meta[^>]+content=["\']([^"\']*)["\'][^>]*/?>',
+                             html, re.IGNORECASE):
+            content = m.group(1)
+            temp_m = re.match(r"(-?\d+(?:\.\d+)?)\s*°?[Cc]", content)
+            if temp_m:
+                data["temp"] = float(temp_m.group(1))
+                break
+
+    # --- 4. HTML ページ内の数値を正規表現で抽出 ---
+    # 気温: 「18°C」「-3℃」「18度」などのパターン
+    if "temp" not in data:
+        m = re.search(
+            r'(?:現在|今|気温)[^\d<]*?(-?\d+(?:\.\d+)?)\s*°?[Cc℃]',
+            html
+        )
+        if not m:
+            # 単独の気温表記を探す（数字＋°C）
+            m = re.search(r'(-?\d{1,3}(?:\.\d)?)\s*<[^>]*>?\s*°?[Cc℃]', html)
+        if not m:
+            m = re.search(r'(-?\d{1,3}(?:\.\d)?)\s*°[Cc]', html)
+        if m:
+            data["temp"] = float(m.group(1))
+
+    # 天気状況
+    weather_keywords = [
+        "晴れ", "曇り", "雨", "雪", "霧", "雷", "みぞれ",
+        "快晴", "晴", "曇", "小雨", "大雨", "暴風", "霰",
+    ]
+    if "weather" not in data:
+        for kw in weather_keywords:
+            if kw in html:
+                data.setdefault("weather", kw)
+                break
+
+    # 湿度: 「湿度 60%」「60%」
+    if "humidity" not in data:
+        m = re.search(r'湿度[^\d]*?(\d{1,3})\s*%', html)
+        if m:
+            data["humidity"] = int(m.group(1))
+
+    # 風速: 「風速 3m/s」「3 m/s」
+    if "wind_speed" not in data:
+        m = re.search(r'(?:風速)?[^\d]*?(\d{1,2}(?:\.\d)?)\s*m/s', html)
+        if m:
+            data["wind_speed"] = float(m.group(1))
+
+    # 体感温度
+    if "feels_like" not in data:
+        m = re.search(r'体感[^\d]*?(-?\d+(?:\.\d+)?)\s*°?[Cc℃]', html)
+        if m:
+            data["feels_like"] = float(m.group(1))
+
+    return data
+
+
+def get_clothing_advice(temp: float, feels_like: float | None,
+                        weather: str, wind_speed: float | None,
+                        humidity: int | None) -> list[str]:
+    """天気データから服装アドバイスを生成する"""
+    effective = feels_like if feels_like is not None else temp
     advice = []
 
-    # 体感温度ベースのベース服装
-    if feels_like >= 28:
+    if effective >= 28:
         advice.append("半袖・ノースリーブなど薄着で十分です")
         advice.append("日焼け止めや帽子で紫外線対策を")
-    elif feels_like >= 22:
+    elif effective >= 22:
         advice.append("薄手の半袖や七分袖が快適です")
-    elif feels_like >= 16:
+    elif effective >= 16:
         advice.append("長袖シャツや薄手のトップスがおすすめです")
-    elif feels_like >= 10:
+    elif effective >= 10:
         advice.append("ジャケットやカーディガンなど羽織るものを用意しましょう")
-    elif feels_like >= 4:
+    elif effective >= 4:
         advice.append("コートや厚手のジャケットが必要です")
         advice.append("セーターなど保温性の高い重ね着を")
     else:
         advice.append("厚手のコートが必須です")
         advice.append("マフラー・手袋・帽子など防寒グッズをフル活用しましょう")
 
-    # 天気状況に応じた追加アドバイス
-    weather_lower = weather_main.lower()
-    if weather_lower in ("rain", "drizzle", "thunderstorm"):
-        advice.append("傘や撥水性のアウターを持参してください")
-        advice.append("滑りにくい靴がおすすめです")
-    elif weather_lower == "snow":
-        advice.append("防水・防寒の靴で足元をしっかり守りましょう")
-        advice.append("傘か防水アウターを用意してください")
-    elif weather_lower == "mist" or weather_lower == "fog":
-        advice.append("視界が悪いため反射材付きの明るい服装が安全です")
+    if weather:
+        if any(k in weather for k in ("雨", "みぞれ", "雷")):
+            advice.append("傘や撥水性のアウターを持参してください")
+            advice.append("滑りにくい靴がおすすめです")
+        elif "雪" in weather or "霰" in weather:
+            advice.append("防水・防寒の靴で足元をしっかり守りましょう")
+            advice.append("傘か防水アウターを用意してください")
+        elif "霧" in weather:
+            advice.append("視界が悪いため、明るめの服装が安全です")
 
-    # 強風対応
-    if wind_speed >= 10:
-        advice.append("風が強いので、飛ばされにくいしっかりしたアウターを")
-    elif wind_speed >= 6:
-        advice.append("風があるので一枚羽織ると体感温度が下がります")
+    if wind_speed is not None:
+        if wind_speed >= 10:
+            advice.append("風が強いので、飛ばされにくいしっかりしたアウターを")
+        elif wind_speed >= 6:
+            advice.append("風があるので一枚羽織ると体感温度が下がります")
 
-    # 湿度対応
-    if humidity >= 80 and feels_like >= 22:
-        advice.append("湿度が高く蒸し暑いです。吸湿速乾素材がおすすめです")
-    elif humidity <= 30:
-        advice.append("空気が乾燥しています。保湿ケアをお忘れなく")
+    if humidity is not None:
+        if humidity >= 80 and effective >= 22:
+            advice.append("湿度が高く蒸し暑いです。吸湿速乾素材がおすすめです")
+        elif humidity <= 30:
+            advice.append("空気が乾燥しています。保湿ケアをお忘れなく")
 
     return advice
 
 
-def format_weather_report(location: dict, weather: dict) -> str:
-    """天気情報と服装アドバイスをフォーマットして返す"""
-    city = location.get("city", "不明")
-    region = location.get("regionName", "")
-    country = location.get("country", "")
+def format_report(data: dict) -> str:
+    temp = data.get("temp") or data.get("temperature")
+    feels_like = data.get("feels_like")
+    weather = data.get("weather", "不明")
+    wind_speed = data.get("wind_speed")
+    humidity = data.get("humidity")
 
-    temp = weather["main"]["temp"]
-    feels_like = weather["main"]["feels_like"]
-    humidity = weather["main"]["humidity"]
-    weather_desc = weather["weather"][0]["description"]
-    weather_main = weather["weather"][0]["main"]
-    wind_speed = weather["wind"]["speed"]
+    if temp is None:
+        raise RuntimeError(
+            "気温データを取得できませんでした。\n"
+            "ページ構造が変わった可能性があります。\n"
+            f"URL: {WEATHERNEWS_URL}"
+        )
 
-    advice_list = get_clothing_advice(temp, feels_like, weather_main, wind_speed, humidity)
+    advice = get_clothing_advice(temp, feels_like, weather, wind_speed, humidity)
 
     lines = [
         "=" * 50,
-        f"  現在地: {city}, {region}, {country}",
+        "  狛江市 (東京都)  現在の天気",
+        f"  参照: {WEATHERNEWS_URL}",
         "=" * 50,
-        f"  天気:     {weather_desc}",
-        f"  気温:     {temp:.1f}°C  (体感: {feels_like:.1f}°C)",
-        f"  湿度:     {humidity}%",
-        f"  風速:     {wind_speed} m/s",
+        f"  天気:     {weather}",
+        f"  気温:     {temp:.1f}°C" + (
+            f"  (体感: {feels_like:.1f}°C)" if feels_like is not None else ""
+        ),
+    ]
+    if humidity is not None:
+        lines.append(f"  湿度:     {humidity}%")
+    if wind_speed is not None:
+        lines.append(f"  風速:     {wind_speed} m/s")
+    lines += [
         "-" * 50,
         "  今日の服装アドバイス:",
     ]
-    for item in advice_list:
+    for item in advice:
         lines.append(f"   • {item}")
     lines.append("=" * 50)
 
@@ -128,63 +278,11 @@ def format_weather_report(location: dict, weather: dict) -> str:
 
 
 def main():
-    import os
-    import argparse
-
-    parser = argparse.ArgumentParser(
-        description="現在地の天気を取得して服装をアドバイスします"
-    )
-    parser.add_argument(
-        "--api-key", "-k",
-        default=os.environ.get("OPENWEATHER_API_KEY", ""),
-        help="OpenWeatherMap APIキー (環境変数 OPENWEATHER_API_KEY でも指定可)",
-    )
-    parser.add_argument(
-        "--city", "-c",
-        help="都市名で直接指定する場合 (例: Tokyo)",
-    )
-    args = parser.parse_args()
-
-    if not args.api_key:
-        print("エラー: OpenWeatherMap APIキーが必要です。")
-        print("  --api-key オプション か 環境変数 OPENWEATHER_API_KEY で指定してください。")
-        print("  APIキーは https://openweathermap.org/api で無料取得できます。")
-        sys.exit(1)
-
+    print(f"天気情報を取得中... ({WEATHERNEWS_URL})")
     try:
-        # 位置情報を取得
-        if args.city:
-            # 都市名指定の場合は都市名で天気を取得
-            params = urllib.parse.urlencode({
-                "q": args.city,
-                "appid": args.api_key,
-                "units": "metric",
-                "lang": "ja",
-            })
-            url = f"https://api.openweathermap.org/data/2.5/weather?{params}"
-            try:
-                with urllib.request.urlopen(url, timeout=10) as response:
-                    weather = json.loads(response.read().decode())
-            except urllib.error.HTTPError as e:
-                if e.code == 401:
-                    raise RuntimeError("APIキーが無効です。")
-                if e.code == 404:
-                    raise RuntimeError(f"都市 '{args.city}' が見つかりません。")
-                raise RuntimeError(f"天気APIエラー (HTTP {e.code})")
-
-            location = {
-                "city": weather.get("name", args.city),
-                "regionName": "",
-                "country": weather.get("sys", {}).get("country", ""),
-            }
-        else:
-            print("位置情報を取得中...")
-            location = get_location_by_ip()
-            print("天気情報を取得中...")
-            weather = get_weather(location["lat"], location["lon"], args.api_key)
-
-        print(format_weather_report(location, weather))
-
+        html = fetch_page(WEATHERNEWS_URL)
+        data = extract_weather(html)
+        print(format_report(data))
     except RuntimeError as e:
         print(f"エラー: {e}", file=sys.stderr)
         sys.exit(1)
