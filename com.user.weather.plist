@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  ============================================================
+  com.user.weather.plist
+  狛江市 天気レポート launchd 設定ファイル
+  ============================================================
+
+  【配置・登録手順】
+  1. このファイルを ~/Library/LaunchAgents/ にコピーする:
+       cp ~/weather/com.user.weather.plist ~/Library/LaunchAgents/
+
+  2. launchd に登録する（初回 or ファイル更新時）:
+       launchctl load ~/Library/LaunchAgents/com.user.weather.plist
+
+  3. 動作確認（手動で即時実行）:
+       launchctl start com.user.weather
+
+  4. ログを確認する:
+       tail -f ~/weather/weather.log
+
+  【登録解除手順】
+       launchctl unload ~/Library/LaunchAgents/com.user.weather.plist
+
+  【注意】
+  - ProgramArguments の python3 パスは "which python3" で確認してください。
+    例: /usr/bin/python3  または  /opt/homebrew/bin/python3
+  - macOS 12 (Monterey) 以降では launchctl bootstrap/bootout を使う場合もあります:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.user.weather.plist
+       launchctl bootout  gui/$(id -u) ~/Library/LaunchAgents/com.user.weather.plist
+  ============================================================
+-->
+<plist version="1.0">
+<dict>
+
+  <!-- エージェント識別子（一意なラベル） -->
+  <key>Label</key>
+  <string>com.user.weather</string>
+
+  <!-- 実行コマンド（絶対パスで記述） -->
+  <key>ProgramArguments</key>
+  <array>
+    <!-- python3 の絶対パス。"which python3" の出力に合わせて変更してください -->
+    <string>/usr/bin/python3</string>
+    <!-- スクリプトの絶対パス -->
+    <string>/Users/YOUR_USERNAME/weather/weather_komae.py</string>
+  </array>
+
+  <!-- 毎日 06:00 に実行するスケジュール -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>6</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+
+  <!-- 標準出力をログファイルに記録 -->
+  <key>StandardOutPath</key>
+  <string>/Users/YOUR_USERNAME/weather/weather.log</string>
+
+  <!-- 標準エラー出力を同じログファイルに記録 -->
+  <key>StandardErrorPath</key>
+  <string>/Users/YOUR_USERNAME/weather/weather.log</string>
+
+  <!-- ログインセッション中のみ実行（デスクトップ用途なので true） -->
+  <key>RunAtLoad</key>
+  <false/>
+
+</dict>
+</plist>
