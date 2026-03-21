@@ -188,60 +188,83 @@ def extract_weather(html: str) -> dict:
     return data
 
 
+def weather_emoji(weather: str) -> str:
+    if "快晴" in weather or "晴れ" in weather or "晴" in weather:
+        return "☀️"
+    if "雷" in weather:
+        return "⛈️"
+    if "大雨" in weather or "暴風雨" in weather:
+        return "🌧️"
+    if "雨" in weather or "みぞれ" in weather:
+        return "🌦️"
+    if "雪" in weather or "霰" in weather:
+        return "❄️"
+    if "霧" in weather:
+        return "🌫️"
+    if "曇" in weather:
+        return "☁️"
+    return "🌤️"
+
+
 def get_clothing_advice(temp: float, feels_like: float | None,
                         weather: str, wind_speed: float | None,
                         humidity: int | None) -> list[str]:
-    """天気データから服装アドバイスを生成する"""
+    """服装アドバイスを3つ返す"""
     effective = feels_like if feels_like is not None else temp
     advice = []
 
+    # トップス・ベース
     if effective >= 28:
-        advice.append("半袖・ノースリーブなど薄着で十分です")
-        advice.append("日焼け止めや帽子で紫外線対策を")
+        advice.append("半袖・ノースリーブなど薄手のトップスで快適に")
     elif effective >= 22:
-        advice.append("薄手の半袖や七分袖が快適です")
+        advice.append("薄手の半袖や七分袖が◎。重ね着は不要")
     elif effective >= 16:
-        advice.append("長袖シャツや薄手のトップスがおすすめです")
+        advice.append("長袖シャツやカットソーを基本に")
     elif effective >= 10:
-        advice.append("ジャケットやカーディガンなど羽織るものを用意しましょう")
+        advice.append("厚手の長袖 ＋ カーディガンやジャケットを羽織って")
     elif effective >= 4:
-        advice.append("コートや厚手のジャケットが必要です")
-        advice.append("セーターなど保温性の高い重ね着を")
+        advice.append("セーターやフリースで中にしっかり保温を")
     else:
-        advice.append("厚手のコートが必須です")
-        advice.append("マフラー・手袋・帽子など防寒グッズをフル活用しましょう")
+        advice.append("ヒートテックなど高機能インナーで防寒の土台を作って")
 
-    if weather:
-        if any(k in weather for k in ("雨", "みぞれ", "雷")):
-            advice.append("傘や撥水性のアウターを持参してください")
-            advice.append("滑りにくい靴がおすすめです")
-        elif "雪" in weather or "霰" in weather:
-            advice.append("防水・防寒の靴で足元をしっかり守りましょう")
-            advice.append("傘か防水アウターを用意してください")
-        elif "霧" in weather:
-            advice.append("視界が悪いため、明るめの服装が安全です")
+    # アウター・天気対応
+    if any(k in weather for k in ("雨", "みぞれ", "雷")):
+        advice.append("折りたたみ傘 ＋ 撥水加工のアウターが必須")
+    elif "雪" in weather or "霰" in weather:
+        advice.append("防水コート ＋ 防水ブーツで雪対策を万全に")
+    elif effective < 10:
+        advice.append("厚手のコートやダウンで外気をしっかりシャットアウト")
+    elif effective < 16:
+        advice.append("ライトアウターやジャケットが1枚あると安心")
+    else:
+        advice.append("UVカットの薄手カーディガンで日焼け対策も兼ねて")
 
-    if wind_speed is not None:
-        if wind_speed >= 10:
-            advice.append("風が強いので、飛ばされにくいしっかりしたアウターを")
-        elif wind_speed >= 6:
-            advice.append("風があるので一枚羽織ると体感温度が下がります")
+    # 小物・その他
+    if effective >= 28:
+        advice.append("帽子・日焼け止め・サングラスで紫外線対策を忘れずに")
+    elif wind_speed is not None and wind_speed >= 8:
+        advice.append("強風対策にスカーフやネックウォーマーをプラス")
+    elif humidity is not None and humidity >= 75 and effective >= 20:
+        advice.append("吸湿速乾素材を選ぶと蒸し暑さが和らぎます")
+    elif humidity is not None and humidity <= 35:
+        advice.append("乾燥対策にリップ・ハンドクリームをお忘れなく")
+    elif effective < 4:
+        advice.append("手袋・マフラー・ニット帽の三点セットで完全防寒")
+    else:
+        advice.append("スニーカーなど歩きやすい靴で快適な一日を")
 
-    if humidity is not None:
-        if humidity >= 80 and effective >= 22:
-            advice.append("湿度が高く蒸し暑いです。吸湿速乾素材がおすすめです")
-        elif humidity <= 30:
-            advice.append("空気が乾燥しています。保湿ケアをお忘れなく")
-
-    return advice
+    return advice[:3]
 
 
 def format_report(data: dict) -> str:
+    import datetime
+
     temp = data.get("temp") or data.get("temperature")
     feels_like = data.get("feels_like")
     weather = data.get("weather", "不明")
     wind_speed = data.get("wind_speed")
     humidity = data.get("humidity")
+    rainfall = data.get("rainfall") or data.get("precipitation")
 
     if temp is None:
         raise RuntimeError(
@@ -251,28 +274,36 @@ def format_report(data: dict) -> str:
         )
 
     advice = get_clothing_advice(temp, feels_like, weather, wind_speed, humidity)
+    today = datetime.date.today().strftime("%Y年%-m月%-d日（%a）").replace(
+        "Mon", "月").replace("Tue", "火").replace("Wed", "水").replace(
+        "Thu", "木").replace("Fri", "金").replace("Sat", "土").replace(
+        "Sun", "日")
+    w_emoji = weather_emoji(weather)
+
+    feels_str = f"  体感 {feels_like:.0f}°C" if feels_like is not None else ""
+    wind_str = f"{wind_speed:.1f} m/s" if wind_speed is not None else "—"
+    rain_str = f"{rainfall} mm" if rainfall is not None else "—"
 
     lines = [
-        "=" * 50,
-        "  狛江市 (東京都)  現在の天気",
-        f"  参照: {WEATHERNEWS_URL}",
-        "=" * 50,
-        f"  天気:     {weather}",
-        f"  気温:     {temp:.1f}°C" + (
-            f"  (体感: {feels_like:.1f}°C)" if feels_like is not None else ""
-        ),
+        "┌─────────────────────────────────────┐",
+        f"│  🗾 狛江市の今日のお天気              │",
+        "└─────────────────────────────────────┘",
+        "",
+        f"📅  {today}",
+        "",
+        f"{w_emoji}  {weather}　{temp:.0f}°C{feels_str}",
+        "",
+        f"💨  風速 {wind_str}　　🌧️  降水量 {rain_str}",
+        "",
+        "👔  今日の服装アドバイス",
+        "──────────────────────────────────────",
     ]
-    if humidity is not None:
-        lines.append(f"  湿度:     {humidity}%")
-    if wind_speed is not None:
-        lines.append(f"  風速:     {wind_speed} m/s")
+    for i, item in enumerate(advice, 1):
+        lines.append(f"  {i}.  {item}")
     lines += [
-        "-" * 50,
-        "  今日の服装アドバイス:",
+        "──────────────────────────────────────",
+        f"    📎 {WEATHERNEWS_URL}",
     ]
-    for item in advice:
-        lines.append(f"   • {item}")
-    lines.append("=" * 50)
 
     return "\n".join(lines)
 
