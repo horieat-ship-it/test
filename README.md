@@ -2,7 +2,18 @@
 
 猫が肉球ビームと魚ミサイルでネズミ・コウモリ・犬をやっつける、縦スクロールシューティングゲームです。
 
-`index.html` をブラウザで開くだけで遊べます。ビルド不要・外部ライブラリ不要・画像や音声ファイルも不要（キャラクターは Canvas で描画、効果音は Web Audio API で生成）。
+`index.html` をブラウザで開くだけで遊べます。ビルド不要・外部ライブラリ不要・画像や音声ファイルも不要（キャラクターは Canvas で描画、効果音は Web Audio API で生成）。iPhoneのホーム画面に追加すればアプリとしても遊べます（→ [iPhoneアプリとして遊ぶ](#iphoneアプリとして遊ぶ)）。
+
+## ファイル構成
+
+| ファイル | 中身 |
+| --- | --- |
+| `index.html` | ゲーム本体。これ1つで動きます |
+| `manifest.webmanifest` | ホーム画面に追加するときのアプリ情報 |
+| `sw.js` | オフライン再生用の Service Worker |
+| `icons/` | アプリアイコン（`tools/make-icons.mjs` で生成） |
+| `capacitor.config.json` | ネイティブアプリ化の設定 |
+| `tools/` | アイコン生成・`www/` 作成スクリプト |
 
 ## 遊び方
 
@@ -34,6 +45,42 @@
 - アイテムが出やすく、ボス犬のHPも控えめ
 
 数値は `index.html` の `resetGame()` / `spawnEnemy()` / `spawnBoss()` / `updateBoss()` あたりにまとまっているので、物足りなくなったら調整できます。
+
+## iPhoneアプリとして遊ぶ
+
+このゲームは **PWA（ホーム画面に追加できるWebアプリ）** として作ってあります。ホーム画面に置くとSafariのアドレスバーが消えて全画面になり、アイコンからふつうのアプリのように起動できます。電波がなくても遊べます。
+
+### 方法1: ホーム画面に追加（Macも審査も不要・すぐできる）
+
+1. GitHubの **Settings → Pages** で、Source を「Deploy from a branch」、Branch を `claude/cat-shooting-game-y5c6gp` の `/ (root)` にして保存
+2. 数分待つと `https://<ユーザー名>.github.io/test/` で公開される
+3. iPhoneの **Safari** でそのURLを開く（Chromeではホーム画面追加ができません）
+4. 共有ボタン → **「ホーム画面に追加」** → 追加
+5. ホーム画面に猫のアイコンができるので、タップして起動
+
+### 方法2: App Storeに出せるネイティブアプリにする
+
+[Capacitor](https://capacitorjs.com/) の設定を同梱してあります。**macOS + Xcode が必要**です（iOSアプリのビルドはAppleの制約でMacでしかできません）。実機に入れるだけなら無料のApple IDで7日間有効な署名ができ、App Store配信やTestFlightには Apple Developer Program（年間 $99 / 約15,000円）が必要です。
+
+```bash
+npm install
+npm run ios:add     # www/ を作って iOS プロジェクトを生成
+npm run ios:open    # Xcode が開く
+```
+
+あとは Xcode で署名（Signing & Capabilities → Team）を設定して、iPhoneを繋いで ▶ を押せば実機にインストールされます。ゲームを直したあとは `npm run ios:sync` で反映します。
+
+アプリ名を日本語にしたい場合は、Xcode の **Info → Bundle display name** を「ニャンコ」などに変更してください。アイコンは `icons/icon-1024.png` を Xcode の AppIcon にドラッグすれば設定できます。
+
+### iPhone向けの作り込み
+
+- 画面サイズに合わせて全画面表示（ノッチ・ホームバーのセーフエリア対応）
+- Retina解像度で描画（`devicePixelRatio` 対応）してぼやけない
+- **タッチ操作では弾が自動で出る**ので、指はドラッグで猫を動かすことだけに集中できる
+- キーボードがなくても困らないように、画面右上にポーズ・ミュートボタンを配置
+- ホーム画面に戻ると自動でポーズ
+- 画面のはねかえり・ダブルタップ拡大・長押しメニューを抑止
+- Service Workerでオフライン対応
 
 ## 敵
 

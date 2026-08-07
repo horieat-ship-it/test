@@ -1,0 +1,11 @@
+{
+  "appId": "com.example.nyanco",
+  "appName": "Nyanco Shooting",
+  "webDir": "www",
+  "backgroundColor": "#0a0a1a",
+  "ios": {
+    "backgroundColor": "#0a0a1a",
+    "contentInset": "never",
+    "scrollEnabled": false
+  }
+}
