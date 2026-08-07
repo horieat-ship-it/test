@@ -1,6 +1,6 @@
 /* オフラインでも遊べるようにするための Service Worker。
    ゲームを更新したら CACHE の数字を上げること。 */
-const CACHE = 'nyanco-v1';
+const CACHE = 'nyanco-v2';
 
 const ASSETS = [
   './',

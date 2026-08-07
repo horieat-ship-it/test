@@ -253,6 +253,7 @@ let player = null, stars = [];
 let bullets = [], enemies = [], eBullets = [], items = [], particles = [], floats = [];
 let score = 0, hiScore = 0, wave = 0, waveTimer = 0, spawnTimer = 0, enemiesToSpawn = 0;
 let boss = null, bossWarn = 0, shake = 0, gameTime = 0;
+let friends = [], bossesDefeated = 0;
 let comboTimer = 0, combo = 0, overTimer = 0;
 
 hiScore = Number(localStorage.getItem('nyanco_hiscore') || 0);
@@ -268,11 +269,12 @@ makeStars();
 function resetGame() {
   player = {
     x: W / 2, y: H - 110, r: 15,
-    speed: 330, hp: 5, maxHp: 7,
-    power: 2, cool: 0, inv: 2.5,
+    speed: 340, hp: 3, maxHp: 5,
+    power: 1, cool: 0, inv: 2.0,
     tail: 0, alive: true
   };
   bullets = []; enemies = []; eBullets = []; items = []; particles = []; floats = [];
+  friends = []; bossesDefeated = 0;
   score = 0; wave = 0; waveTimer = 0; spawnTimer = 0; enemiesToSpawn = 0;
   boss = null; bossWarn = 0; shake = 0; gameTime = 0;
   combo = 0; comboTimer = 0; overTimer = 0;
@@ -299,11 +301,11 @@ function togglePause() {
 function nextWave() {
   wave++;
   waveTimer = 0;
-  if (wave % 5 === 0) {
+  if (wave % 3 === 0) {
     bossWarn = 2.2;
     enemiesToSpawn = 0;
   } else {
-    enemiesToSpawn = 5 + Math.floor(wave * 1.2);
+    enemiesToSpawn = 6 + Math.floor(wave * 1.8);
     spawnTimer = 0.6;
   }
 }
@@ -311,7 +313,7 @@ function nextWave() {
 /* ---------- 敵の生成 ---------- */
 function spawnEnemy() {
   const roll = Math.random();
-  const diff = Math.min(1, wave / 22);
+  const diff = Math.min(1.8, wave / 14);
   let type;
   if (wave <= 1) type = 'mouse';
   else if (roll < 0.5 - diff * 0.15) type = 'mouse';
@@ -321,30 +323,54 @@ function spawnEnemy() {
   const base = {
     x: rand(40, W - 40), y: -40,
     t: rand(0, Math.PI * 2),
-    fireCool: rand(2.0, 4.0) + Math.max(0, (6 - wave)) * 0.4,
+    fireCool: rand(1.2, 2.8) + Math.max(0, (3 - wave)) * 0.3,
     flash: 0, type
   };
 
   if (type === 'mouse') {
-    Object.assign(base, { r: 16, hp: 1 + Math.floor(wave / 12), vy: rand(55, 85) + diff * 30, amp: rand(20, 70), score: 100 });
+    Object.assign(base, { r: 16, hp: 1 + Math.floor(wave / 8), vy: rand(70, 105) + diff * 45, amp: rand(20, 80), score: 100 });
   } else if (type === 'bat') {
-    Object.assign(base, { r: 17, hp: 2 + Math.floor(wave / 10), vy: rand(45, 70) + diff * 25, amp: rand(60, 110), score: 180 });
+    Object.assign(base, { r: 17, hp: 2 + Math.floor(wave / 7), vy: rand(55, 85) + diff * 40, amp: rand(60, 120), score: 180 });
   } else {
-    Object.assign(base, { r: 24, hp: 5 + Math.floor(wave * 0.6), vy: rand(30, 45) + diff * 15, amp: rand(10, 30), score: 400 });
+    Object.assign(base, { r: 24, hp: 6 + Math.floor(wave * 0.9), vy: rand(35, 55) + diff * 22, amp: rand(10, 35), score: 400 });
   }
   base.maxHp = base.hp;
   base.x0 = base.x;
   enemies.push(base);
 }
 
+// 倒すたびに次のボスが出てくる。ひと回りすると強くなって再登場。
+const BOSSES = [
+  { id: 'dog',     name: 'ブルドッグ将軍', r: 56, hpMul: 1.00, score: 6000 },
+  { id: 'crow',    name: 'ダークカラス',   r: 46, hpMul: 0.85, score: 7000 },
+  { id: 'ratking', name: 'ネズミ大王',     r: 50, hpMul: 1.10, score: 8000 },
+  { id: 'vacuum',  name: 'おそうじロボZ',  r: 54, hpMul: 1.25, score: 9000 }
+];
+
 function spawnBoss() {
+  const def = BOSSES[bossesDefeated % BOSSES.length];
+  const lap = Math.floor(bossesDefeated / BOSSES.length);  // 何周目か
+  const hp = Math.round((130 + wave * 34) * def.hpMul * (1 + lap * 0.4));
   boss = {
-    x: W / 2, y: -120, r: 62,
-    hp: 70 + wave * 12, maxHp: 70 + wave * 12,
-    t: 0, phase: 0, fireCool: 2.0, entering: true,
-    flash: 0, score: 5000 + wave * 500, type: 'boss'
+    def, id: def.id, name: def.name,
+    x: W / 2, y: -120, r: def.r, baseY: 130,
+    hp, maxHp: hp,
+    t: 0, fireCool: 1.6, special: rand(3, 4.5),
+    entering: true, flash: 0,
+    diving: 0, diveDir: 1, diveX: W / 2, wallNext: true,
+    score: def.score + wave * 300
   };
   Sound.boss();
+}
+
+// ネズミ大王が呼ぶ子ネズミ
+function summonMouse(x, y) {
+  enemies.push({
+    type: 'mouse', x, y, x0: x, t: rand(0, 6),
+    r: 16, hp: 2 + Math.floor(wave / 8), maxHp: 2 + Math.floor(wave / 8),
+    vy: rand(80, 115), amp: rand(20, 60), score: 120,
+    fireCool: rand(1.4, 2.6), flash: 0
+  });
 }
 
 /* ---------- パーティクル・演出 ---------- */
@@ -361,6 +387,40 @@ function floatText(x, y, text, color = '#ffe27a', size = 16) {
   floats.push({ x, y, text, color, size, life: 0.9, max: 0.9 });
 }
 
+/* ---------- 友達（パワーアップすると助けに来てくれる） ---------- */
+const FRIENDS = [
+  { name: 'シロ', fur: '#eef1fb', ear: '#ffc2d6', face: '#ffffff', tail: '#d7dcef', off: { x: -36, y: 14 } },
+  { name: 'クロ', fur: '#615a7c', ear: '#c58fb0', face: '#7a7296', tail: '#4e4866', off: { x:  36, y: 14 } },
+  { name: 'トラ', fur: '#d99a52', ear: '#ffb3a0', face: '#f0c087', tail: '#b87f3e', off: { x:   0, y: 46 } }
+];
+
+// パワーの段階に合わせて友達を出し入れする
+function syncFriends() {
+  const want = clamp(player.power - 1, 0, FRIENDS.length);
+  while (friends.length < want) {
+    const i = friends.length;
+    friends.push({ i, x: player.x + FRIENDS[i].off.x, y: player.y + FRIENDS[i].off.y, t: rand(0, 6) });
+    floatText(player.x, player.y - 50, FRIENDS[i].name + ' がきた!', '#7ef0ff', 16);
+    burst(player.x + FRIENDS[i].off.x, player.y + FRIENDS[i].off.y, '#9fe8ff', 12, 180, 0.5);
+  }
+  while (friends.length > want) {
+    const f = friends.pop();
+    burst(f.x, f.y, '#9fe8ff', 14, 200, 0.6);
+  }
+}
+
+function updateFriends(dt) {
+  for (const f of friends) {
+    const d = FRIENDS[f.i].off;
+    const tx = clamp(player.x + d.x, 16, W - 16);
+    const ty = clamp(player.y + d.y, 30, H - 20);
+    const k = Math.min(1, dt * 7);   // ふわっと追いかける
+    f.x += (tx - f.x) * k;
+    f.y += (ty - f.y) * k;
+    f.t += dt * 6;
+  }
+}
+
 /* ---------- 弾の発射 ---------- */
 function playerShoot() {
   const p = player;
@@ -370,25 +430,41 @@ function playerShoot() {
   if (p.power <= 1) {
     add(bx, by, 0, -620, 1, 'paw');
   } else if (p.power === 2) {
-    add(bx - 9, by, 0, -640, 1, 'paw');
-    add(bx + 9, by, 0, -640, 1, 'paw');
+    add(bx - 8, by, 0, -640, 1, 'paw');
+    add(bx + 8, by, 0, -640, 1, 'paw');
   } else if (p.power === 3) {
-    add(bx, by, 0, -680, 1.4, 'fish');
-    add(bx - 13, by + 4, -120, -620, 1, 'paw');
-    add(bx + 13, by + 4, 120, -620, 1, 'paw');
+    add(bx, by, 0, -700, 1.5, 'fish');
+    add(bx - 12, by + 4, -90, -630, 1, 'paw');
+    add(bx + 12, by + 4, 90, -630, 1, 'paw');
   } else {
-    add(bx - 7, by, -40, -700, 1.4, 'fish');
-    add(bx + 7, by, 40, -700, 1.4, 'fish');
-    add(bx - 16, by + 6, -200, -600, 1, 'paw');
-    add(bx + 16, by + 6, 200, -600, 1, 'paw');
+    add(bx - 7, by, -30, -720, 1.5, 'fish');
+    add(bx + 7, by, 30, -720, 1.5, 'fish');
+    add(bx - 15, by + 6, -170, -610, 1, 'paw');
+    add(bx + 15, by + 6, 170, -610, 1, 'paw');
   }
-  p.cool = p.power >= 4 ? 0.1 : 0.12;
+
+  // 友達も一緒に撃ってくれる
+  for (const f of friends) {
+    const d = FRIENDS[f.i];
+    if (f.i === 2) {
+      // トラは斜め2発でカバー範囲が広い
+      add(f.x - 4, f.y - 14, -150, -600, 0.45, 'paw');
+      add(f.x + 4, f.y - 14, 150, -600, 0.45, 'paw');
+    } else {
+      add(f.x, f.y - 14, 0, -660, 0.6, 'paw');
+    }
+  }
+
+  p.cool = p.power >= 4 ? 0.11 : 0.13;
   Sound.shot();
 }
 
 function enemyShot(x, y, vx, vy, r = 6) {
   eBullets.push({ x, y, vx, vy, r, t: 0 });
 }
+
+// ウェーブが進むほど敵の発射間隔が短くなる
+function fireRateMul() { return Math.max(0.55, 1 - wave * 0.02); }
 
 /* ---------- 更新 ---------- */
 function update(dt) {
@@ -410,6 +486,8 @@ function update(dt) {
   if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 0; }
 
   updatePlayer(dt);
+  syncFriends();
+  updateFriends(dt);
   updateBullets(dt);
   updateEnemies(dt);
   updateBoss(dt);
@@ -482,20 +560,20 @@ function updateEnemies(dt) {
 
     e.fireCool -= dt;
     if (e.fireCool <= 0 && e.y > 20 && e.y < H - 120) {
-      const spd = 110 + wave * 4;
+      const spd = 155 + wave * 7;
       if (e.type === 'bulldog') {
-        for (let k = -1; k <= 1; k += 2) {
-          const a = Math.PI / 2 + k * 0.28;
+        for (let k = -1; k <= 1; k++) {
+          const a = Math.PI / 2 + k * 0.26;
           enemyShot(e.x, e.y + 12, Math.cos(a) * spd, Math.sin(a) * spd, 7);
         }
-        e.fireCool = rand(2.6, 4.0);
+        e.fireCool = rand(1.7, 2.8) * fireRateMul();
       } else if (e.type === 'bat') {
         const ang = Math.atan2(player.y - e.y, player.x - e.x);
         enemyShot(e.x, e.y + 10, Math.cos(ang) * spd, Math.sin(ang) * spd, 6);
-        e.fireCool = rand(2.4, 4.0);
+        e.fireCool = rand(1.5, 2.6) * fireRateMul();
       } else {
         enemyShot(e.x, e.y + 10, 0, spd * 0.85, 5);
-        e.fireCool = rand(2.8, 4.6);
+        e.fireCool = rand(1.9, 3.2) * fireRateMul();
       }
     }
 
@@ -514,44 +592,134 @@ function updateBoss(dt) {
   if (b.flash > 0) b.flash -= dt;
 
   if (b.entering) {
-    b.y += 60 * dt;
-    if (b.y >= 130) { b.y = 130; b.entering = false; }
+    b.y += 70 * dt;
+    if (b.y >= b.baseY) { b.y = b.baseY; b.entering = false; }
     return;
   }
 
-  b.x = W / 2 + Math.sin(b.t * 0.7) * (W / 2 - b.r - 40);
-  b.y = 130 + Math.sin(b.t * 1.5) * 14;
-
+  const spd = 165 + wave * 6;
   const hpRatio = b.hp / b.maxHp;
+  b.rate = Math.max(0.7, 1 - wave * 0.012);   // 進むほど攻撃が速くなる
   b.fireCool -= dt;
-  if (b.fireCool <= 0) {
-    const spd = 150 + wave * 3;
-    if (hpRatio > 0.6) {
-      // 3方向ばらまき
-      for (let k = -1; k <= 1; k++) {
-        const a = Math.PI / 2 + k * 0.28;
-        enemyShot(b.x, b.y + 40, Math.cos(a) * spd, Math.sin(a) * spd, 7);
-      }
-      b.fireCool = 1.8;
-    } else if (hpRatio > 0.3) {
-      // 全方位＋狙い撃ち
-      const n = 8;
-      for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 + b.t;
-        enemyShot(b.x, b.y, Math.cos(a) * spd * 0.7, Math.sin(a) * spd * 0.7, 6);
-      }
-      const ang = Math.atan2(player.y - b.y, player.x - b.x);
-      enemyShot(b.x, b.y + 40, Math.cos(ang) * spd * 1.2, Math.sin(ang) * spd * 1.2, 8);
-      b.fireCool = 2.0;
-    } else {
-      // 激おこモード
-      const ang = Math.atan2(player.y - b.y, player.x - b.x);
-      for (let k = -2; k <= 2; k++) {
-        const a = ang + k * 0.2;
-        enemyShot(b.x, b.y + 30, Math.cos(a) * spd, Math.sin(a) * spd, 7);
-      }
-      b.fireCool = 1.5;
+  b.special -= dt;
+
+  if (b.id === 'dog') updateBossDog(b, dt, spd, hpRatio);
+  else if (b.id === 'crow') updateBossCrow(b, dt, spd, hpRatio);
+  else if (b.id === 'ratking') updateBossRat(b, dt, spd, hpRatio);
+  else updateBossVacuum(b, dt, spd, hpRatio);
+}
+
+/* ブルドッグ将軍：正統派の弾幕。HPが減るほど激しくなる */
+function updateBossDog(b, dt, spd, hpRatio) {
+  b.x = W / 2 + Math.sin(b.t * 0.9) * (W / 2 - b.r - 30);
+  b.y = b.baseY + Math.sin(b.t * 1.6) * 14;
+  if (b.fireCool > 0) return;
+
+  if (hpRatio > 0.6) {
+    for (let k = -2; k <= 2; k++) {
+      const a = Math.PI / 2 + k * 0.22;
+      enemyShot(b.x, b.y + 40, Math.cos(a) * spd, Math.sin(a) * spd, 7);
     }
+    b.fireCool = 1.2 * b.rate;
+  } else if (hpRatio > 0.3) {
+    const n = 14;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + b.t;
+      enemyShot(b.x, b.y, Math.cos(a) * spd * 0.75, Math.sin(a) * spd * 0.75, 6);
+    }
+    const ang = Math.atan2(player.y - b.y, player.x - b.x);
+    enemyShot(b.x, b.y + 40, Math.cos(ang) * spd * 1.25, Math.sin(ang) * spd * 1.25, 8);
+    b.fireCool = 1.4 * b.rate;
+  } else {
+    const ang = Math.atan2(player.y - b.y, player.x - b.x);
+    for (let k = -2; k <= 2; k++) {
+      const a = ang + k * 0.18;
+      enemyShot(b.x, b.y + 30, Math.cos(a) * spd, Math.sin(a) * spd, 7);
+    }
+    b.fireCool = 0.9 * b.rate;
+  }
+}
+
+/* ダークカラス：素早く飛び回り、羽根を扇状にばらまき、ときどき急降下してくる */
+function updateBossCrow(b, dt, spd, hpRatio) {
+  if (b.diving) {
+    b.x += clamp(b.diveX - b.x, -300 * dt, 300 * dt);
+    b.y += b.diveDir * 430 * dt;
+    if (b.diveDir > 0 && b.y >= H - 230) b.diveDir = -1;
+    if (b.diveDir < 0 && b.y <= b.baseY) { b.y = b.baseY; b.diving = 0; }
+    return;
+  }
+
+  b.x = W / 2 + Math.sin(b.t * 1.5) * (W / 2 - b.r - 24);
+  b.y = b.baseY + Math.sin(b.t * 2.4) * 10;
+
+  if (b.special <= 0) {
+    b.diving = 1; b.diveDir = 1; b.diveX = player.x;
+    floatText(b.x, b.y - 50, 'カアー!', '#ffd166', 16);
+    b.special = rand(4.5, 6.5) - (1 - hpRatio) * 2;
+    return;
+  }
+  if (b.fireCool > 0) return;
+
+  const n = hpRatio > 0.5 ? 5 : 7;
+  for (let k = 0; k < n; k++) {
+    const a = Math.PI / 2 + (k - (n - 1) / 2) * 0.2;
+    enemyShot(b.x, b.y + 26, Math.cos(a) * spd * 0.95, Math.sin(a) * spd * 0.95, 6);
+  }
+  b.fireCool = (hpRatio > 0.5 ? 1.5 : 1.1) * b.rate;
+}
+
+/* ネズミ大王：子ネズミを呼びながら狙い撃ちしてくる */
+function updateBossRat(b, dt, spd, hpRatio) {
+  b.x = W / 2 + Math.sin(b.t * 0.6) * (W / 2 - b.r - 50);
+  b.y = b.baseY + Math.sin(b.t * 1.1) * 10;
+
+  if (b.special <= 0) {
+    const n = hpRatio > 0.5 ? 2 : 3;
+    for (let k = 0; k < n; k++) summonMouse(clamp(b.x + rand(-45, 45), 30, W - 30), b.y + 20);
+    floatText(b.x, b.y - 56, 'でてこい!', '#ffd166', 16);
+    b.special = hpRatio > 0.5 ? 5.0 : 3.6;
+  }
+  if (b.fireCool > 0) return;
+
+  const ang = Math.atan2(player.y - b.y, player.x - b.x);
+  for (let k = -1; k <= 1; k++) {
+    const a = ang + k * 0.22;
+    enemyShot(b.x, b.y + 26, Math.cos(a) * spd, Math.sin(a) * spd, 7);
+  }
+  b.fireCool = (hpRatio > 0.35 ? 1.6 : 1.1) * b.rate;
+}
+
+/* おそうじロボZ：猫を吸い込みながら、すき間のあるゴミの壁を落としてくる */
+function updateBossVacuum(b, dt, spd, hpRatio) {
+  b.x = W / 2 + Math.sin(b.t * 0.5) * (W / 2 - b.r - 45);
+  b.y = b.baseY + Math.sin(b.t * 0.9) * 8;
+
+  // 吸い込み（がんばれば振りきれる強さ）
+  const pull = hpRatio > 0.5 ? 26 : 42;
+  const dx = b.x - player.x, dy = b.y - player.y;
+  const d = Math.hypot(dx, dy) || 1;
+  player.x = clamp(player.x + dx / d * pull * dt, 18, W - 18);
+  player.y = clamp(player.y + dy / d * pull * dt, 40, H - 24);
+
+  if (b.fireCool > 0) return;
+
+  if (b.wallNext) {
+    const gapX = rand(70, W - 70);
+    const gapW = hpRatio > 0.4 ? 92 : 74;
+    for (let x = 18; x < W - 8; x += 26) {
+      if (Math.abs(x - gapX) < gapW / 2) continue;
+      enemyShot(x, b.y + 34, 0, spd * 0.72, 7);
+    }
+    b.fireCool = 2.4 * b.rate;
+    b.wallNext = false;
+  } else {
+    const ang = Math.atan2(player.y - b.y, player.x - b.x);
+    for (let k = -1; k <= 1; k += 2) {
+      enemyShot(b.x + k * 26, b.y + 20, Math.cos(ang) * spd, Math.sin(ang) * spd, 6);
+    }
+    b.fireCool = 1.3 * b.rate;
+    b.wallNext = true;
   }
 }
 
@@ -626,7 +794,7 @@ function updateSpawner(dt) {
     if (spawnTimer <= 0) {
       spawnEnemy();
       enemiesToSpawn--;
-      spawnTimer = Math.max(0.5, 1.1 - wave * 0.025);
+      spawnTimer = Math.max(0.3, 0.9 - wave * 0.035);
     }
   } else if (enemies.length === 0 && waveTimer > 1.2) {
     floatText(W / 2, H / 2 - 40, 'WAVE ' + (wave + 1), '#9fe8ff', 26);
@@ -657,7 +825,7 @@ function killEnemy(e, index) {
 
   // アイテムドロップ
   const roll = Math.random();
-  if (e.type === 'bulldog' || roll < 0.2) {
+  if (e.type === 'bulldog' || roll < 0.16) {
     const kind = (player.hp <= 2 && Math.random() < 0.45) ? 'heart' : (Math.random() < 0.7 ? 'fish' : 'gold');
     items.push({ x: e.x, y: e.y, r: 12, vy: 90, t: 0, kind });
   }
@@ -668,11 +836,17 @@ function hitPlayer() {
   const p = player;
   if (p.inv > 0) return;
   p.hp--;
-  p.inv = 3.0;
+  p.inv = 2.0;
+  p.power = Math.max(1, p.power - 1);   // パワーダウン＝友達もひとり離れる
   combo = 0;
-  // やられた瞬間に画面の敵弾を消して、連続でやられないようにする
-  for (const b of eBullets) burst(b.x, b.y, '#ff9a8a', 3, 90, 0.3);
-  eBullets.length = 0;
+  // 自分の周りの弾だけ消える（即死の連鎖は防ぐが、画面全体は消えない）
+  for (let i = eBullets.length - 1; i >= 0; i--) {
+    const b = eBullets[i];
+    if (dist2(b.x, b.y, p.x, p.y) < 130 * 130) {
+      burst(b.x, b.y, '#ff9a8a', 3, 90, 0.3);
+      eBullets.splice(i, 1);
+    }
+  }
   shake = 1;
   burst(p.x, p.y, '#ff8fb0', 26, 300, 0.8);
   Sound.damage();
@@ -709,21 +883,26 @@ function checkCollisions() {
       Sound.hit();
       consumed = true;
       if (boss.hp <= 0) {
+        const bx = boss.x, by = boss.y, bname = boss.name;
         score += boss.score;
-        floatText(boss.x, boss.y, '+' + boss.score, '#ff9ec4', 26);
-        floatText(W / 2, H / 2, 'BOSS しばいた!', '#7ef0ff', 30);
+        bossesDefeated++;
+        floatText(bx, by, '+' + boss.score, '#ff9ec4', 26);
+        floatText(W / 2, H / 2 - 30, bname + ' を たおした!', '#7ef0ff', 26);
+        const next = BOSSES[bossesDefeated % BOSSES.length];
+        floatText(W / 2, H / 2 + 6, '次は ' + next.name + ' が来るぞ…', '#ffd166', 17);
         for (let k = 0; k < 8; k++) {
           setTimeout(() => {
             if (state === STATE.PLAY || state === STATE.OVER) {
-              burst(boss ? boss.x + rand(-50, 50) : W / 2, boss ? boss.y + rand(-40, 40) : 130, '#ffcf7a', 18, 300, 0.9);
+              burst(bx + rand(-50, 50), by + rand(-40, 40), '#ffcf7a', 18, 300, 0.9);
               Sound.boom();
             }
           }, k * 90);
         }
         shake = 1;
-        items.push({ x: boss.x - 30, y: boss.y, r: 12, vy: 80, t: 0, kind: 'fish' });
-        items.push({ x: boss.x + 30, y: boss.y, r: 12, vy: 80, t: 0, kind: 'heart' });
-        items.push({ x: boss.x, y: boss.y, r: 12, vy: 80, t: 0, kind: 'gold' });
+        items.push({ x: bx - 46, y: by, r: 12, vy: 80, t: 0, kind: 'fish' });
+        items.push({ x: bx - 14, y: by, r: 12, vy: 80, t: 0, kind: 'fish' });
+        items.push({ x: bx + 18, y: by, r: 12, vy: 80, t: 0, kind: 'heart' });
+        items.push({ x: bx + 48, y: by, r: 12, vy: 80, t: 0, kind: 'gold' });
         boss = null;
         eBullets.length = 0;
         nextWave();
@@ -737,32 +916,36 @@ function checkCollisions() {
   // 敵弾 → 自機
   for (let i = eBullets.length - 1; i >= 0; i--) {
     const b = eBullets[i];
-    if (dist2(b.x, b.y, player.x, player.y) < (b.r + player.r * 0.5) ** 2) {
+    if (dist2(b.x, b.y, player.x, player.y) < (b.r + player.r * 0.6) ** 2) {
       eBullets.splice(i, 1);
       hitPlayer();
       if (!player.alive) return;
-      break; // 被弾すると画面の敵弾はまとめて消えるのでループ終了
+      break; // 被弾で周りの弾が消えるので、この判定ループはここで終了
     }
   }
   // 敵本体 → 自機
   for (let j = enemies.length - 1; j >= 0; j--) {
     const e = enemies[j];
-    if (dist2(e.x, e.y, player.x, player.y) < (e.r + player.r * 0.6) ** 2) {
+    if (dist2(e.x, e.y, player.x, player.y) < (e.r + player.r * 0.7) ** 2) {
       if (damageEnemy(e, 3, e.x, e.y)) killEnemy(e, j);
       hitPlayer();
       if (!player.alive) return;
     }
   }
   // ボス本体 → 自機
-  if (boss && !boss.entering && dist2(boss.x, boss.y, player.x, player.y) < (boss.r + player.r * 0.6) ** 2) {
+  if (boss && !boss.entering && dist2(boss.x, boss.y, player.x, player.y) < (boss.r + player.r * 0.7) ** 2) {
     hitPlayer();
   }
 }
 
 /* ---------- 描画：キャラクター ---------- */
-function drawCat(x, y, t, inv, power) {
+const CAT_SKIN = { fur: '#ffc078', ear: '#ff9ec4', face: '#ffd9a8', tail: '#f7b267' };
+
+function drawCat(x, y, t, inv, power, skin, scale) {
+  const c = skin || CAT_SKIN;
   ctx.save();
   ctx.translate(x, y);
+  if (scale && scale !== 1) ctx.scale(scale, scale);
   if (inv > 0 && Math.floor(inv * 14) % 2 === 0) ctx.globalAlpha = 0.35;
 
   // ジェット炎
@@ -776,7 +959,7 @@ function drawCat(x, y, t, inv, power) {
   ctx.closePath(); ctx.fill();
 
   // しっぽ
-  ctx.strokeStyle = '#f7b267';
+  ctx.strokeStyle = c.tail;
   ctx.lineWidth = 5;
   ctx.lineCap = 'round';
   ctx.beginPath();
@@ -785,21 +968,21 @@ function drawCat(x, y, t, inv, power) {
   ctx.stroke();
 
   // 体
-  ctx.fillStyle = '#ffc078';
+  ctx.fillStyle = c.fur;
   ctx.beginPath();
   ctx.ellipse(0, 6, 13, 12, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // 耳
-  ctx.fillStyle = '#ffc078';
+  ctx.fillStyle = c.fur;
   ctx.beginPath(); ctx.moveTo(-13, -12); ctx.lineTo(-7, -22); ctx.lineTo(-3, -11); ctx.closePath(); ctx.fill();
   ctx.beginPath(); ctx.moveTo(13, -12); ctx.lineTo(7, -22); ctx.lineTo(3, -11); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#ff9ec4';
+  ctx.fillStyle = c.ear;
   ctx.beginPath(); ctx.moveTo(-10.5, -13); ctx.lineTo(-7.5, -18.5); ctx.lineTo(-5.5, -12.5); ctx.closePath(); ctx.fill();
   ctx.beginPath(); ctx.moveTo(10.5, -13); ctx.lineTo(7.5, -18.5); ctx.lineTo(5.5, -12.5); ctx.closePath(); ctx.fill();
 
   // 顔
-  ctx.fillStyle = '#ffd9a8';
+  ctx.fillStyle = c.face;
   ctx.beginPath();
   ctx.ellipse(0, -6, 14, 12, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -971,31 +1154,45 @@ function drawBulldog(e) {
 function drawBoss(b) {
   ctx.save();
   ctx.translate(b.x, b.y);
-  const angry = b.hp / b.maxHp < 0.3;
-  if (b.flash > 0) ctx.globalAlpha = 0.9;
-  const body = b.flash > 0 ? '#ffffff' : (angry ? '#9a4a3a' : '#7a5136');
+  drawBossShape(b);
+  // 被弾したらボスの色を変えずに「光らせる」（撃ち続けても白一色にならない）
+  if (b.flash > 0) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clamp(b.flash * 8, 0, 0.32);
+    drawBossShape(b);
+  }
+  ctx.restore();
+  drawBossBar(b);
+}
 
-  // 耳
-  ctx.fillStyle = b.flash > 0 ? '#fff' : (angry ? '#7d3a2d' : '#5f3d27');
+function drawBossShape(b) {
+  if (b.id === 'dog') drawBossDog(b);
+  else if (b.id === 'crow') drawBossCrow(b);
+  else if (b.id === 'ratking') drawBossRat(b);
+  else drawBossVacuum(b);
+}
+
+/* ブルドッグ将軍 */
+function drawBossDog(b) {
+  const angry = b.hp / b.maxHp < 0.3;
+  const body = angry ? '#9a4a3a' : '#7a5136';
+
+  ctx.fillStyle = angry ? '#7d3a2d' : '#5f3d27';
   ctx.beginPath(); ctx.ellipse(-52, -8, 16, 30, 0.35, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.ellipse(52, -8, 16, 30, -0.35, 0, Math.PI * 2); ctx.fill();
 
-  // 頭
   ctx.fillStyle = body;
   ctx.beginPath(); ctx.ellipse(0, 0, 56, 50, 0, 0, Math.PI * 2); ctx.fill();
 
-  // マズル
-  ctx.fillStyle = b.flash > 0 ? '#fff' : '#dcc0a0';
+  ctx.fillStyle = '#dcc0a0';
   ctx.beginPath(); ctx.ellipse(0, 24, 34, 24, 0, 0, Math.PI * 2); ctx.fill();
 
-  // 怒り眉
   ctx.strokeStyle = '#2a1a10'; ctx.lineWidth = 7; ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(-36, -26); ctx.lineTo(-12, -12);
   ctx.moveTo(36, -26); ctx.lineTo(12, -12);
   ctx.stroke();
 
-  // 目
   ctx.fillStyle = angry ? '#ff4a4a' : '#ffe066';
   ctx.beginPath(); ctx.arc(-20, -4, 9, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(20, -4, 9, 0, Math.PI * 2); ctx.fill();
@@ -1003,11 +1200,9 @@ function drawBoss(b) {
   ctx.beginPath(); ctx.arc(-20, -3, 4.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.arc(20, -3, 4.5, 0, Math.PI * 2); ctx.fill();
 
-  // 鼻
   ctx.fillStyle = '#241610';
   ctx.beginPath(); ctx.ellipse(0, 14, 12, 9, 0, 0, Math.PI * 2); ctx.fill();
 
-  // 口・牙
   ctx.strokeStyle = '#241610'; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(-18, 32); ctx.quadraticCurveTo(0, 24, 18, 32); ctx.stroke();
   ctx.fillStyle = '#fff';
@@ -1016,12 +1211,195 @@ function drawBoss(b) {
     ctx.moveTo(i * 13, 30); ctx.lineTo(i * 9, 44); ctx.lineTo(i * 5, 30);
     ctx.closePath(); ctx.fill();
   }
+}
+
+/* ダークカラス */
+function drawBossCrow(b) {
+  const white = false;   // 白フラッシュは drawBoss 側で加算合成する
+  const flap = Math.sin(b.t * (b.diving ? 18 : 7)) * 16;
+
+  // 翼
+  ctx.fillStyle = white ? '#fff' : '#2f2b46';
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(dir * 14, -6);
+    ctx.quadraticCurveTo(dir * 58, -34 - flap, dir * 92, 6 + flap);
+    ctx.quadraticCurveTo(dir * 62, 2, dir * 44, 26);
+    ctx.quadraticCurveTo(dir * 30, 12, dir * 14, 18);
+    ctx.closePath(); ctx.fill();
+  }
+  // 羽根の筋
+  ctx.strokeStyle = white ? '#ddd' : 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2;
+  for (const dir of [-1, 1]) {
+    for (let i = 1; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(dir * 20, 2);
+      ctx.quadraticCurveTo(dir * (40 + i * 10), -10 - flap * 0.5 + i * 6, dir * (70 + i * 6), 4 + flap + i * 4);
+      ctx.stroke();
+    }
+  }
+
+  // 尾
+  ctx.fillStyle = white ? '#fff' : '#26223a';
+  ctx.beginPath();
+  ctx.moveTo(-12, 24); ctx.lineTo(0, 62); ctx.lineTo(12, 24);
+  ctx.closePath(); ctx.fill();
+
+  // 体
+  ctx.fillStyle = white ? '#fff' : '#3a3556';
+  ctx.beginPath(); ctx.ellipse(0, 2, 30, 34, 0, 0, Math.PI * 2); ctx.fill();
+  // 頭
+  ctx.beginPath(); ctx.ellipse(0, -22, 24, 21, 0, 0, Math.PI * 2); ctx.fill();
+
+  // くちばし
+  ctx.fillStyle = white ? '#fff' : '#ffb347';
+  ctx.beginPath();
+  ctx.moveTo(-9, -14); ctx.lineTo(0, 8); ctx.lineTo(9, -14);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#8a5a12'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-9, -14); ctx.lineTo(9, -14); ctx.stroke();
+
+  // 目（赤く光る）
+  ctx.fillStyle = '#ff3b3b';
+  ctx.shadowColor = '#ff3b3b'; ctx.shadowBlur = 12;
+  ctx.beginPath(); ctx.ellipse(-11, -28, 6, 5, 0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(11, -28, 6, 5, -0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#2b0b0b';
+  ctx.beginPath(); ctx.arc(-11, -28, 2.4, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(11, -28, 2.4, 0, Math.PI * 2); ctx.fill();
+}
+
+/* ネズミ大王 */
+function drawBossRat(b) {
+  const white = false;   // 白フラッシュは drawBoss 側で加算合成する
+
+  // しっぽ
+  ctx.strokeStyle = white ? '#fff' : '#d78ba0'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, -30);
+  ctx.quadraticCurveTo(60, -60, 34, -92 + Math.sin(b.t * 3) * 10);
+  ctx.stroke();
+
+  // 耳
+  ctx.fillStyle = white ? '#fff' : '#8f96ac';
+  ctx.beginPath(); ctx.arc(-38, -14, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(38, -14, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = white ? '#fff' : '#ffb8cf';
+  ctx.beginPath(); ctx.arc(-38, -14, 13, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(38, -14, 13, 0, Math.PI * 2); ctx.fill();
+
+  // 顔
+  ctx.fillStyle = white ? '#fff' : '#a4abc0';
+  ctx.beginPath(); ctx.ellipse(0, 4, 46, 42, 0, 0, Math.PI * 2); ctx.fill();
+
+  // 王冠（顔より上に大きく）
+  ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 2;
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.moveTo(-30, -34);
+  ctx.lineTo(-30, -54); ctx.lineTo(-18, -44); ctx.lineTo(-6, -60);
+  ctx.lineTo(6, -44); ctx.lineTo(18, -58); ctx.lineTo(30, -44);
+  ctx.lineTo(30, -34);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ff5c8a';
+  ctx.beginPath(); ctx.arc(0, -42, 5, 0, Math.PI * 2); ctx.fill();
+
+  // 目
+  ctx.fillStyle = '#2b2b3d';
+  ctx.beginPath(); ctx.ellipse(-16, 0, 6, 7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(16, 0, 6, 7, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(-14, -2, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(18, -2, 2, 0, Math.PI * 2); ctx.fill();
+
+  // 鼻
+  ctx.fillStyle = '#ff8fb0';
+  ctx.beginPath(); ctx.ellipse(0, 22, 7, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+
+  // 前歯
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-8, 28, 7, 14);
+  ctx.fillRect(1, 28, 7, 14);
+
+  // ヒゲ
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-12, 22); ctx.lineTo(-46, 14);
+  ctx.moveTo(-12, 26); ctx.lineTo(-46, 30);
+  ctx.moveTo(12, 22); ctx.lineTo(46, 14);
+  ctx.moveTo(12, 26); ctx.lineTo(46, 30);
+  ctx.stroke();
+}
+
+/* おそうじロボZ */
+function drawBossVacuum(b) {
+  const white = false;   // 白フラッシュは drawBoss 側で加算合成する
+  const spin = b.t * 6;
+
+  // 吸い込みの渦
+  ctx.save();
+  ctx.strokeStyle = 'rgba(126,240,255,0.45)'; ctx.lineWidth = 3;
+  for (let i = 0; i < 3; i++) {
+    const rr = 44 + i * 16 + (spin * 6 % 16);
+    ctx.beginPath();
+    ctx.arc(0, 26, rr, spin + i * 2, spin + i * 2 + 1.6);
+    ctx.stroke();
+  }
   ctx.restore();
 
-  // ボスHPバー
+  // 本体
+  ctx.fillStyle = white ? '#fff' : '#5d6a8c';
+  ctx.beginPath();
+  ctx.moveTo(-52, 20);
+  ctx.quadraticCurveTo(-52, -34, 0, -34);
+  ctx.quadraticCurveTo(52, -34, 52, 20);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = white ? '#fff' : '#485472';
+  ctx.fillRect(-52, 20, 104, 16);
+
+  // ハイライト
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.beginPath();
+  ctx.ellipse(-20, -14, 20, 10, -0.4, 0, Math.PI * 2); ctx.fill();
+
+  // アンテナ
+  ctx.strokeStyle = white ? '#fff' : '#9fb3c8'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(0, -52); ctx.stroke();
+  ctx.fillStyle = '#ff5c5c';
+  ctx.shadowColor = '#ff5c5c'; ctx.shadowBlur = 10;
+  ctx.beginPath(); ctx.arc(0, -56, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // 目（モニター）
+  ctx.fillStyle = '#12182e';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-34, -22, 68, 26, 8);
+  else ctx.rect(-34, -22, 68, 26);
+  ctx.fill();
+  ctx.fillStyle = '#7ef0ff';
+  ctx.shadowColor = '#7ef0ff'; ctx.shadowBlur = 10;
+  ctx.beginPath(); ctx.ellipse(-14, -9, 7, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(14, -9, 7, 5, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // 吸い込み口とブラシ
+  ctx.fillStyle = '#20263f';
+  ctx.fillRect(-40, 36, 80, 12);
+  ctx.strokeStyle = white ? '#fff' : '#ffd166'; ctx.lineWidth = 3;
+  for (let i = 0; i < 6; i++) {
+    const a = spin + i * (Math.PI / 3);
+    ctx.beginPath();
+    ctx.moveTo(-40 + i * 16, 48);
+    ctx.lineTo(-40 + i * 16 + Math.cos(a) * 7, 48 + 9 + Math.sin(a) * 3);
+    ctx.stroke();
+  }
+}
+
+/* 共通のボスHPバー */
+function drawBossBar(b) {
   const ratio = clamp(b.hp / b.maxHp, 0, 1);
   ctx.save();
-  // 右上の操作ボタンと重ならない幅にする
   const barX = 20, barW = W - 20 - 130;
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(barX, 14, barW, 14);
@@ -1034,7 +1412,7 @@ function drawBoss(b) {
   ctx.fillStyle = '#fff';
   ctx.font = 'bold 11px sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('ボス犬', barX + 2, 12);
+  ctx.fillText(b.name, barX + 2, 12);
   ctx.restore();
 }
 
@@ -1151,6 +1529,11 @@ function drawHUD() {
     ctx.fillStyle = i < player.power ? '#7ef0ff' : 'rgba(255,255,255,0.15)';
     ctx.fillRect(58 + i * 16, H - 71, 12, 8);
   }
+  if (friends.length) {
+    ctx.fillStyle = '#9fe8ff';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('なかま ' + friends.map((f) => FRIENDS[f.i].name).join(' '), 130, H - 63);
+  }
 
   // コンボ
   if (combo > 1) {
@@ -1183,7 +1566,7 @@ function drawTitle() {
 
   ctx.font = '15px sans-serif';
   ctx.fillStyle = '#9fe8ff';
-  ctx.fillText('ネズミとコウモリと犬をやっつけろ！', W / 2, H / 2 + 40);
+  ctx.fillText('4種類のボスをぜんぶ倒せるか？', W / 2, H / 2 + 40);
 
   const blink = 0.6 + Math.sin(performance.now() / 250) * 0.4;
   ctx.fillStyle = 'rgba(255,255,255,' + blink + ')';
@@ -1199,10 +1582,10 @@ function drawTitle() {
     ctx.fillText('移動: 矢印キー・WASD・ドラッグ', W / 2, H / 2 + 160);
     ctx.fillText('ショット: スペース / クリック（押しっぱなし）', W / 2, H / 2 + 182);
   }
-  ctx.fillText('🐟 でパワーアップ　❤ でライフ回復', W / 2, H / 2 + 204);
-  ctx.fillText('5ウェーブごとにボス犬が出るニャ', W / 2, H / 2 + 226);
-  ctx.fillStyle = '#7ee787';
-  ctx.fillText('やさしいモード：ライフ5つ・パワーは減らないニャ', W / 2, H / 2 + 248);
+  ctx.fillText('🐟 でパワーアップすると 友達が助けに来る！', W / 2, H / 2 + 204);
+  ctx.fillText('3ウェーブごとに ちがうボスが出る', W / 2, H / 2 + 226);
+  ctx.fillStyle = '#ff9ec4';
+  ctx.fillText('被弾するとパワーダウン＝友達もひとり離脱', W / 2, H / 2 + 248);
 
   ctx.fillStyle = '#ffd166';
   ctx.font = 'bold 16px sans-serif';
@@ -1224,13 +1607,17 @@ function drawGameOver() {
   ctx.font = '18px sans-serif';
   ctx.fillStyle = '#9fe8ff';
   ctx.fillText('WAVE ' + wave + ' まで到達', W / 2, H / 2 + 34);
+  ctx.fillStyle = '#ffb3d1';
+  ctx.font = '16px sans-serif';
+  ctx.fillText('たおしたボス: ' + bossesDefeated + ' 体 / なかま: ' + friends.length + ' ひき', W / 2, H / 2 + 60);
   ctx.fillStyle = '#ffd166';
-  ctx.fillText(score >= hiScore ? '★ ハイスコア更新! ★' : 'ハイスコア: ' + hiScore, W / 2, H / 2 + 66);
+  ctx.font = '18px sans-serif';
+  ctx.fillText(score >= hiScore ? '★ ハイスコア更新! ★' : 'ハイスコア: ' + hiScore, W / 2, H / 2 + 92);
   if (overTimer > 1.0) {
     const blink = 0.5 + Math.sin(performance.now() / 250) * 0.5;
     ctx.fillStyle = 'rgba(255,255,255,' + blink + ')';
     ctx.font = 'bold 18px sans-serif';
-    ctx.fillText(isTouch ? 'タップしてタイトルへ' : 'スペース / クリックでタイトルへ', W / 2, H / 2 + 130);
+    ctx.fillText(isTouch ? 'タップしてタイトルへ' : 'スペース / クリックでタイトルへ', W / 2, H / 2 + 140);
   }
   ctx.restore();
 }
@@ -1306,6 +1693,10 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
+  for (const f of friends) {
+    const d = FRIENDS[f.i];
+    drawCat(f.x, f.y, f.t, 0, 0, d, 0.72);
+  }
   if (player && player.alive) drawCat(player.x, player.y, player.tail, player.inv, player.power);
 
   // 浮遊テキスト
@@ -1329,8 +1720,8 @@ function draw() {
     ctx.font = 'bold 40px sans-serif';
     ctx.fillText('WARNING!', W / 2, H / 2);
     ctx.fillStyle = '#fff';
-    ctx.font = 'bold 18px sans-serif';
-    ctx.fillText('ボス犬が来るニャ！', W / 2, H / 2 + 34);
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(BOSSES[bossesDefeated % BOSSES.length].name + ' が来るぞ！', W / 2, H / 2 + 34);
     ctx.restore();
   }
 
